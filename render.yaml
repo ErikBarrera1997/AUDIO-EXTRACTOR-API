@@ -20,9 +20,21 @@ services:
       - key: YTDLP_POT_ENABLED
         value: "false"
       - key: YTDLP_PLAYER_CLIENTS
-        value: tv_embedded,web_safari,ios,android_vr
+        value: web_safari,web,mweb,android
       - key: YOUTUBE_API_SEARCH_ENABLED
         value: "true"
+      # Repeated extractions of the same video are served from a bounded disk cache on the
+      # instance instead of invoking yt-dlp again. The cache is ephemeral: it is cleared on boot.
+      - key: YOUTUBE_AUDIO_CACHE_ENABLED
+        value: "true"
+      - key: YOUTUBE_AUDIO_CACHE_TTL
+        value: 24h
+      - key: YOUTUBE_AUDIO_CACHE_MAX_ENTRIES
+        value: "50"
+      - key: YOUTUBE_AUDIO_CACHE_MAX_BYTES
+        value: "209715200"
+      - key: YOUTUBE_AUDIO_CACHE_MAX_FILE_BYTES
+        value: "33554432"
       # Set YOUTUBE_API_KEY as a secret in the Render dashboard.
       - key: YOUTUBE_API_KEY
         sync: false

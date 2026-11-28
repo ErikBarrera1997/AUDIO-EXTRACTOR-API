@@ -198,8 +198,26 @@ class HealthControllerTest {
                 .getBody();
 
         Assertions.assertEquals("disabled", body.get("poToken"));
-        Assertions.assertEquals(java.util.List.of("tv_embedded", "web_safari", "ios", "android_vr"),
+        Assertions.assertEquals(java.util.List.of("web_safari", "web", "mweb", "android"),
                 body.get("playerClients"));
+    }
+
+    @Test
+    @DisplayName("Browser cookies keep the service UP when neither cookie file nor user cookies exist")
+    void healthyWhenBrowserCookiesConfigured() {
+        YtdlpProperties properties = new YtdlpProperties();
+        properties.setCookiesPath("/nonexistent/cookies.txt");
+        properties.setCookiesRequired(true);
+        properties.setUserCookiesEnabled(false);
+        properties.setCookiesFromBrowser("edge");
+
+        ResponseEntity<Map<String, Object>> response = controllerWith(properties, new YoutubeDataApiProperties())
+                .health();
+
+        Assertions.assertEquals(HttpStatus.OK, response.getStatusCode());
+        Assertions.assertEquals("UP", response.getBody().get("status"));
+        Assertions.assertEquals("enabled", response.getBody().get("cookiesFromBrowser"));
+        Assertions.assertEquals("missing", response.getBody().get("cookies"));
     }
 
     private HealthController controllerWith(YtdlpProperties ytdlp, YoutubeDataApiProperties dataApi) {

@@ -2,10 +2,12 @@ package com.msservices.app.provider;
 
 import com.msservices.app.dto.AudioSearchResultDto;
 import com.msservices.app.dto.ExtractedAudioDto;
+import com.msservices.app.dto.PreparedAudio;
 import com.msservices.app.exception.InvalidVideoSearchException;
 import com.msservices.app.repository.YoutubeAudioRepository;
 import com.msservices.app.repository.YoutubeDataApiSearchRepository;
 import com.msservices.app.service.CookieContentValidator;
+import java.nio.file.Path;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -63,6 +65,15 @@ public class YouTubeAudioServerProvider implements AudioServerProvider {
         return cookies == null
                 ? youtubeAudioRepository.extractAudioByVideoName(videoName, videoId)
                 : youtubeAudioRepository.extractAudioByVideoName(videoName, videoId, cookies);
+    }
+
+    @Override
+    public PreparedAudio extractToFile(String videoName, String videoId, String rawCookies,
+                                       Path destinationDirectory) {
+        String cookies = CookieContentValidator.normalizeAndValidate(rawCookies);
+        return cookies == null
+                ? youtubeAudioRepository.extractAudioToFile(videoName, videoId, destinationDirectory)
+                : youtubeAudioRepository.extractAudioToFile(videoName, videoId, cookies, destinationDirectory);
     }
 
     // Cookies are only validated on the path that actually uses them. If the Data API resolves the

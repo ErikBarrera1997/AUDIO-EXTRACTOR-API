@@ -15,6 +15,7 @@ import org.springframework.stereotype.Component;
 public class YtdlpProperties implements InitializingBean {
 
     private String cookiesPath = "/app/cookies.txt";
+    private String cookiesFromBrowser = "";
     private boolean cookiesRequired = true;
     private boolean userCookiesEnabled = true;
     private boolean potEnabled = false;
@@ -27,11 +28,13 @@ public class YtdlpProperties implements InitializingBean {
     private int searchTimeoutSeconds = 60;
     private long maxDurationSeconds = 900L;
     private int searchLimit = 15;
+    // tv_embedded and the bare ios/android clients either no longer exist or now require a PO
+    // token, so a local session would burn its attempts on clients that always fail.
     private List<String> playerClients = new ArrayList<>(List.of(
-            "tv_embedded",
             "web_safari",
-            "ios",
-            "android_vr"
+            "web",
+            "mweb",
+            "android"
     ));
 
     public String getCookiesPath() {
@@ -40,6 +43,21 @@ public class YtdlpProperties implements InitializingBean {
 
     public void setCookiesPath(String cookiesPath) {
         this.cookiesPath = cookiesPath;
+    }
+
+    // Passed verbatim to yt-dlp as --cookies-from-browser. Meant for a personal machine, where the
+    // browser already holds a signed-in YouTube session. Accepts "edge", "chrome", "firefox", or
+    // any of the values yt-dlp documents (including a profile suffix like "chrome:Profile 1").
+    public String getCookiesFromBrowser() {
+        return cookiesFromBrowser;
+    }
+
+    public void setCookiesFromBrowser(String cookiesFromBrowser) {
+        this.cookiesFromBrowser = cookiesFromBrowser == null ? "" : cookiesFromBrowser.trim();
+    }
+
+    public boolean isCookiesFromBrowserConfigured() {
+        return !cookiesFromBrowser.isBlank();
     }
 
     public boolean isCookiesRequired() {

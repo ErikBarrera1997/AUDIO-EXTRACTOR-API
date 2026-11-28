@@ -1,6 +1,7 @@
 package com.msservices.app.repository;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -108,6 +109,43 @@ class YtDlpUserCookiesTest {
 
         assertThrows(InvalidCookieException.class,
                 () -> repository(properties).resolveCookieCandidates(USER_COOKIES, tempDir));
+    }
+
+    @Test
+    @DisplayName("The browser session reaches yt-dlp when the request carries no cookie file")
+    void browserCookiesReachTheCommand(@TempDir Path tempDir) {
+        YtdlpProperties properties = properties(tempDir.resolve("absent.txt"));
+        properties.setCookiesFromBrowser("edge");
+
+        List<String> args = repository(properties).buildCommonArgs("web_safari", null);
+
+        int index = args.indexOf("--cookies-from-browser");
+        assertTrue(index >= 0, "argv must carry --cookies-from-browser");
+        assertEquals("edge", args.get(index + 1));
+        assertFalse(args.contains("--cookies"), "yt-dlp rejects both flags together");
+    }
+
+    @Test
+    @DisplayName("An explicit cookie file wins over the browser session")
+    void explicitCookiesWinOverBrowser(@TempDir Path tempDir) {
+        Path userCookies = tempDir.resolve("user-cookies.txt");
+        YtdlpProperties properties = properties(tempDir.resolve("absent.txt"));
+        properties.setCookiesFromBrowser("edge");
+
+        List<String> args = repository(properties).buildCommonArgs("web_safari", userCookies);
+
+        assertTrue(args.contains("--cookies"));
+        assertFalse(args.contains("--cookies-from-browser"));
+    }
+
+    @Test
+    @DisplayName("Browser cookies satisfy cookies-required without a cookies file")
+    void browserCookiesSatisfyRequiredPolicy(@TempDir Path tempDir) throws Exception {
+        YtdlpProperties properties = properties(tempDir.resolve("absent.txt"));
+        properties.setCookiesRequired(true);
+        properties.setCookiesFromBrowser("edge");
+
+        assertTrue(repository(properties).resolveCookieCandidates(null, tempDir).isEmpty());
     }
 
     private YtDlpYoutubeAudioRepository repository(YtdlpProperties properties) {

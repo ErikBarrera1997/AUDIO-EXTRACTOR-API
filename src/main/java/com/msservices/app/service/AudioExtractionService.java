@@ -5,6 +5,7 @@ import com.msservices.app.dto.AudioExtractionResponse;
 import com.msservices.app.dto.AudioSearchResponse;
 import com.msservices.app.dto.AudioSearchResultDto;
 import com.msservices.app.dto.ExtractedAudioDto;
+import com.msservices.app.dto.PreparedAudio;
 import com.msservices.app.exception.CookieConsentRequiredException;
 import com.msservices.app.exception.InvalidVideoSearchException;
 import com.msservices.app.provider.AudioServerProvider;
@@ -13,6 +14,7 @@ import com.msservices.app.provider.LocalAudioServerProvider;
 import com.msservices.app.provider.YouTubeAudioServerProvider;
 import com.msservices.app.repository.YoutubeAudioRepository;
 import com.msservices.app.repository.YoutubeDataApiSearchRepository;
+import java.time.Duration;
 import java.util.List;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -27,19 +29,29 @@ public class AudioExtractionService {
     private static final int MAX_VIDEO_ID_LENGTH = 32;
 
     private final AudioServerRegistry serverRegistry;
+    private final ExtractedAudioCache audioCache;
 
     @Autowired
-    public AudioExtractionService(AudioServerRegistry serverRegistry) {
+    public AudioExtractionService(AudioServerRegistry serverRegistry, ExtractedAudioCache audioCache) {
         this.serverRegistry = serverRegistry;
+        this.audioCache = audioCache;
     }
 
     // Kept for callers and tests that build the service by hand. It wires the providers that exist
-    // today; new providers are picked up by Spring through AudioServerRegistry.
+    // today; new providers are picked up by Spring through AudioServerRegistry. The cache is
+    // disabled here so existing tests keep observing one provider call per request.
     public AudioExtractionService(YoutubeAudioRepository youtubeAudioRepository,
                                   YoutubeDataApiSearchRepository dataApiSearchRepository) {
+        this(youtubeAudioRepository, dataApiSearchRepository,
+                new ExtractedAudioCache(false, Duration.ZERO, 0, 0, 0, null));
+    }
+
+    public AudioExtractionService(YoutubeAudioRepository youtubeAudioRepository,
+                                  YoutubeDataApiSearchRepository dataApiSearchRepository,
+                                  ExtractedAudioCache audioCache) {
         this(new AudioServerRegistry(List.of(
                 new YouTubeAudioServerProvider(youtubeAudioRepository, dataApiSearchRepository),
-                new LocalAudioServerProvider(youtubeAudioRepository, dataApiSearchRepository))));
+                new LocalAudioServerProvider(youtubeAudioRepository, dataApiSearchRepository))), audioCache);
     }
 
     public AudioSearchResponse searchVideos(String videoName) {
@@ -63,6 +75,31 @@ public class AudioExtractionService {
     }
 
     public AudioExtractionResponse extractAudio(AudioExtractionRequest request) {
+        ExtractionContext context = resolveExtraction(request);
+        // The cache is consulted after consent: a request carrying cookies without permission must
+        // still return 403 even if the video is already on disk.
+        ExtractedAudioDto extractedAudio = audioCache.getOrLoad(
+                context.videoId(),
+                () -> context.provider().extract(
+                        context.videoName(), context.videoId(), context.cookies()));
+        return AudioExtractionResponse.success("Audio extraido correctamente.", extractedAudio);
+    }
+
+    /** Same contract as {@link #extractAudio}, but returns a file handle instead of base64. */
+    public PreparedAudio extractAudioBinary(AudioExtractionRequest request) {
+        ExtractionContext context = resolveExtraction(request);
+        return audioCache.getOrLoadFile(
+                context.videoId(),
+                () -> context.provider().extractToFile(
+                        context.videoName(), context.videoId(), context.cookies(),
+                        audioCache.getDirectory()));
+    }
+
+    private record ExtractionContext(
+            String videoId, String videoName, AudioServerProvider provider, String cookies) {
+    }
+
+    private ExtractionContext resolveExtraction(AudioExtractionRequest request) {
         String videoId = validateAndNormalizeVideoId(request == null ? null : request.getVideoId());
         String videoName = validateAndNormalizeExtractionName(
                 request == null ? null : request.getVideoName(), videoId);
@@ -73,8 +110,7 @@ public class AudioExtractionService {
                         request == null ? null : request.getCookies(),
                         request == null ? null : request.getDataUsageConsent())
                 : null;
-        ExtractedAudioDto extractedAudio = provider.extract(videoName, videoId, cookies);
-        return AudioExtractionResponse.success("Audio extraido correctamente.", extractedAudio);
+        return new ExtractionContext(videoId, videoName, provider, cookies);
     }
 
     // A null consent means the client has not shown the notice yet. A false consent means the user

@@ -22,4 +22,9 @@ public class AudioServerController {
     public ResponseEntity<List<AudioServerInfo>> servers() {
         return ResponseEntity.ok(serverRegistry.availableServers());
     }
+    
+    @GetMapping("/isAvailable")
+    public ResponseEntity<String> isAvailable() {
+    	return ResponseEntity.ok("Service is available");
+    }
 }

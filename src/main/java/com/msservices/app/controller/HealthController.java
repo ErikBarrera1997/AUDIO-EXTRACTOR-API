@@ -26,11 +26,14 @@ public class HealthController {
     public ResponseEntity<Map<String, Object>> health() {
         boolean cookiesAvailable = cookiesFileAvailable();
         boolean userCookiesEnabled = ytdlpProperties.isUserCookiesEnabled();
-        boolean extractionReady = userCookiesEnabled || cookiesAvailable || !ytdlpProperties.isCookiesRequired();
+        boolean browserCookiesConfigured = ytdlpProperties.isCookiesFromBrowserConfigured();
+        boolean extractionReady = userCookiesEnabled || cookiesAvailable || browserCookiesConfigured
+                || !ytdlpProperties.isCookiesRequired();
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("status", extractionReady ? "UP" : "DEGRADED");
         body.put("cookies", cookiesAvailable ? "available" : "missing");
+        body.put("cookiesFromBrowser", browserCookiesConfigured ? "enabled" : "disabled");
         body.put("userCookies", userCookiesEnabled ? "enabled" : "disabled");
         body.put("poToken", ytdlpProperties.isPotEnabled() ? "enabled" : "disabled");
         // Presence only. This endpoint is public and unauthenticated, so the scheme, host and

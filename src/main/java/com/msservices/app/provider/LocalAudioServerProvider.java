@@ -2,9 +2,11 @@ package com.msservices.app.provider;
 
 import com.msservices.app.dto.AudioSearchResultDto;
 import com.msservices.app.dto.ExtractedAudioDto;
+import com.msservices.app.dto.PreparedAudio;
 import com.msservices.app.exception.InvalidVideoSearchException;
 import com.msservices.app.repository.YoutubeAudioRepository;
 import com.msservices.app.repository.YoutubeDataApiSearchRepository;
+import java.nio.file.Path;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -67,5 +69,11 @@ public class LocalAudioServerProvider implements AudioServerProvider {
     @Override
     public ExtractedAudioDto extract(String videoName, String videoId, String rawCookies) {
         return youtubeAudioRepository.extractAudioByVideoName(videoName, videoId);
+    }
+
+    @Override
+    public PreparedAudio extractToFile(String videoName, String videoId, String rawCookies,
+                                       Path destinationDirectory) {
+        return youtubeAudioRepository.extractAudioToFile(videoName, videoId, null, destinationDirectory);
     }
 }

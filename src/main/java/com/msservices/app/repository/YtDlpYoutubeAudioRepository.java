@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.msservices.app.config.YtdlpProperties;
 import com.msservices.app.dto.AudioSearchResultDto;
 import com.msservices.app.dto.ExtractedAudioDto;
+import com.msservices.app.dto.PreparedAudio;
 import com.msservices.app.exception.AudioExtractionException;
 import com.msservices.app.exception.InvalidCookieException;
 import com.msservices.app.exception.InvalidVideoSearchException;
@@ -12,6 +13,7 @@ import com.msservices.app.exception.YoutubeAccessBlockedException;
 import com.msservices.app.exception.YoutubeToolUnavailableException;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -79,7 +81,7 @@ public class YtDlpYoutubeAudioRepository implements YoutubeAudioRepository {
                                     outcome.exitCode());
                             if (isAccessBlocked(outcome.errorOutput())) {
                                 lastBlock = new YoutubeAccessBlockedException(
-                                        "YouTube is blocking this request from our server. Try again later.");
+                                        "YouTube asked for a sign-in or bot verification on this network. Configure cookies (YTDLP_COOKIES_PATH or YTDLP_COOKIES_FROM_BROWSER), update yt-dlp, or try again later.");
                                 candidateBlocked = true;
                                 continue;
                             }
@@ -124,6 +126,28 @@ public class YtDlpYoutubeAudioRepository implements YoutubeAudioRepository {
 
     @Override
     public ExtractedAudioDto extractAudioByVideoName(String videoName, String videoId, String cookies) {
+        return extractAudioInternal(videoName, videoId, cookies, (audioFile, title, fileName, contentType) -> {
+            byte[] bytes = Files.readAllBytes(audioFile);
+            return new ExtractedAudioDto(title, fileName, contentType,
+                    Base64.getEncoder().encodeToString(bytes));
+        });
+    }
+
+    @Override
+    public PreparedAudio extractAudioToFile(String videoName, String videoId, String cookies,
+                                            Path destinationDirectory) {
+        return extractAudioInternal(videoName, videoId, cookies,
+                (audioFile, title, fileName, contentType) ->
+                        stageAudio(audioFile, destinationDirectory, title, fileName, contentType));
+    }
+
+    /**
+     * Shared retry loop for both response shapes. The callback receives the MP3 produced by a
+     * successful yt-dlp run; the work directory (including the per-request cookie copies) is
+     * removed in finally, after the callback has encoded or staged the file elsewhere.
+     */
+    private <T> T extractAudioInternal(String videoName, String videoId, String cookies,
+                                       AudioResultHandler<T> handler) {
         Path rootDirectory = createWorkDirectory();
         YoutubeAccessBlockedException lastBlock = null;
         AudioExtractionException lastFailure = null;
@@ -146,7 +170,11 @@ public class YtDlpYoutubeAudioRepository implements YoutubeAudioRepository {
                     Path workDirectory = Files.createTempDirectory(rootDirectory, playerClient + "-");
                     Process process = startExtractionProcess(videoName, videoId, workDirectory, playerClient,
                             cookiePath);
-                    ProcessOutcome outcome = awaitProcess(process, remainingSeconds);
+                    // Each attempt has its own ceiling: without it, one hanging player client could
+                    // consume the whole 180 s budget and leave no turn for the following ones.
+                    int attemptSeconds = Math.min(remainingSeconds,
+                            Math.max(1, properties.getAttemptTimeoutSeconds()));
+                    ProcessOutcome outcome = awaitProcess(process, attemptSeconds);
 
                     if (outcome.timedOut()) {
                         lastFailure = new AudioExtractionException(
@@ -159,7 +187,7 @@ public class YtDlpYoutubeAudioRepository implements YoutubeAudioRepository {
                         if (isAccessBlocked(errorOutput)) {
                             log.warn("yt-dlp extraction blocked for client '{}'", playerClient);
                             lastBlock = new YoutubeAccessBlockedException(
-                                    "YouTube is blocking this request from our server. Try again later.");
+                                    "YouTube asked for a sign-in or bot verification on this network. Configure cookies (YTDLP_COOKIES_PATH or YTDLP_COOKIES_FROM_BROWSER), update yt-dlp, or try again later.");
                             candidateBlocked = true;
                             continue;
                         }
@@ -169,15 +197,10 @@ public class YtDlpYoutubeAudioRepository implements YoutubeAudioRepository {
                     }
 
                     Path audioFile = findAudioFile(workDirectory);
-                    byte[] audioBytes = Files.readAllBytes(audioFile);
-                    String audioBase64 = Base64.getEncoder().encodeToString(audioBytes);
-
-                    return new ExtractedAudioDto(
+                    return handler.handle(audioFile,
                             resolveVideoTitle(outcome.output(), videoName),
                             audioFile.getFileName().toString(),
-                            resolveContentType(audioFile),
-                            audioBase64
-                    );
+                            resolveContentType(audioFile));
                 }
 
                 if (!candidateBlocked) {
@@ -200,6 +223,25 @@ public class YtDlpYoutubeAudioRepository implements YoutubeAudioRepository {
         } finally {
             deleteDirectory(rootDirectory);
         }
+    }
+
+    /** Moves the yt-dlp output into the cache directory without ever reading it into memory. */
+    private PreparedAudio stageAudio(Path audioFile, Path destinationDirectory, String title,
+                                     String fileName, String contentType) throws IOException {
+        Files.createDirectories(destinationDirectory);
+        Path staged = Files.createTempFile(destinationDirectory, "audio-", ".mp3.part");
+        try {
+            Files.move(audioFile, staged, StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException unsupported) {
+            Files.move(audioFile, staged, StandardCopyOption.REPLACE_EXISTING);
+        }
+        return new PreparedAudio(staged, title, fileName, contentType, Files.size(staged), false);
+    }
+
+    @FunctionalInterface
+    private interface AudioResultHandler<T> {
+        T handle(Path audioFile, String title, String fileName, String contentType) throws IOException;
     }
 
     private int remainingSeconds(long deadlineNanos) {
@@ -262,8 +304,10 @@ public class YtDlpYoutubeAudioRepository implements YoutubeAudioRepository {
 
     List<String> buildCommonArgs(String playerClient, Path cookiesFile) {
         List<String> args = new ArrayList<>();
+        // No player_skip=webpage here: with it, the web/mweb clients fail with "page needs to be
+        // reloaded" or missing formats, which left only web_safari as a real fallback.
         args.add("--extractor-args");
-        args.add("youtube:player_client=" + playerClient + ";player_skip=webpage");
+        args.add("youtube:player_client=" + playerClient);
         if (properties.isPotEnabled()) {
             args.add("--extractor-args");
             args.add("youtubepot-bgutilhttp:base_url=" + properties.getPotProviderUrl());
@@ -271,6 +315,11 @@ public class YtDlpYoutubeAudioRepository implements YoutubeAudioRepository {
         if (cookiesFile != null) {
             args.add("--cookies");
             args.add(cookiesFile.toString());
+        } else if (properties.isCookiesFromBrowserConfigured()) {
+            // yt-dlp rejects --cookies together with --cookies-from-browser, so browser cookies are
+            // only used when the request carries no explicit cookie file.
+            args.add("--cookies-from-browser");
+            args.add(properties.getCookiesFromBrowser());
         }
         String proxy = properties.getProxy();
         if (proxy != null && !proxy.isBlank()) {
@@ -329,7 +378,7 @@ public class YtDlpYoutubeAudioRepository implements YoutubeAudioRepository {
     private Path resolveCookiesFile(boolean failWhenMissing) {
         String configuredPath = properties.getCookiesPath();
         if (configuredPath == null || configuredPath.isBlank()) {
-            if (failWhenMissing && properties.isCookiesRequired()) {
+            if (failWhenMissing && properties.isCookiesRequired() && !properties.isCookiesFromBrowserConfigured()) {
                 throw new YoutubeToolUnavailableException(
                         "The YouTube cookies are not configured. Set YTDLP_COOKIES_PATH or send cookies with the request.");
             }
@@ -338,7 +387,7 @@ public class YtDlpYoutubeAudioRepository implements YoutubeAudioRepository {
 
         Path cookies = Path.of(configuredPath);
         if (!Files.isRegularFile(cookies) || !Files.isReadable(cookies)) {
-            if (failWhenMissing && properties.isCookiesRequired()) {
+            if (failWhenMissing && properties.isCookiesRequired() && !properties.isCookiesFromBrowserConfigured()) {
                 log.error("Cookies file is not readable at the configured path");
                 throw new YoutubeToolUnavailableException(
                         "The YouTube session cookies are not available on the server. Send cookies with the request or configure YTDLP_COOKIES_PATH.");

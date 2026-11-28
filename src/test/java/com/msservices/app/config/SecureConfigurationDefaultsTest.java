@@ -51,7 +51,16 @@ class SecureConfigurationDefaultsTest {
     void clientChainOrder() {
         List<String> clients = new YtdlpProperties().getPlayerClients();
 
-        assertEquals(List.of("tv_embedded", "web_safari", "ios", "android_vr"), clients);
+        assertEquals(List.of("web_safari", "web", "mweb", "android"), clients);
+    }
+
+    @Test
+    @DisplayName("Browser cookies are opt-in and off by default")
+    void browserCookiesOffByDefault() {
+        YtdlpProperties properties = new YtdlpProperties();
+
+        assertFalse(properties.isCookiesFromBrowserConfigured());
+        assertTrue(properties.getCookiesFromBrowser().isBlank());
     }
 
     @Test

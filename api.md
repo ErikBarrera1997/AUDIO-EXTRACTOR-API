@@ -186,11 +186,12 @@ GET http://localhost:8088/api/health
 {
   "status": "UP",
   "cookies": "missing",
+  "cookiesFromBrowser": "disabled",
   "userCookies": "enabled",
   "poToken": "disabled",
   "proxy": "not-configured",
   "search": "data-api",
-  "playerClients": ["tv_embedded", "web_safari", "ios", "android_vr"]
+  "playerClients": ["web_safari", "web", "mweb", "android"]
 }
 ```
 
@@ -220,13 +221,37 @@ RuntimeException
 ## 4. Dependencias externas, configuración y requisitos
 
 - **yt-dlp** y **ffmpeg** deben estar instalados y disponibles en el `PATH` del sistema.
+- Mantén **yt-dlp actualizado** (`yt-dlp -U`). YouTube cambia sus clientes con frecuencia y una versión de más de 90 días empieza a recibir `HTTP 403` / verificación anti-bot.
 - Los archivos temporales se limpian de manera estricta en el bloque `finally` tras la extracción.
+
+### Uso personal en un PC local
+
+Aunque la API corra en tu PC (IP residencial), YouTube puede pedir verificación anti-bot a `yt-dlp` cuando no hay una sesión válida. Para evitarlo, usa la sesión de tu navegador:
+
+```powershell
+# Opción A: que yt-dlp lea las cookies del navegador (cierra el navegador si está abierto)
+$env:YTDLP_COOKIES_FROM_BROWSER = "edge"   # o "chrome", "firefox"
+.\mvnw.cmd spring-boot:run
+
+# Opción B: exportar cookies con una extensión (formato Netscape) y apuntar la API al archivo
+$env:YTDLP_COOKIES_PATH = "C:\Users\tu_usuario\cookies.txt"
+.\mvnw.cmd spring-boot:run
+```
+
+Notas:
+
+- Si envías cookies en el campo `cookies` del request, esas tienen prioridad sobre `YTDLP_COOKIES_FROM_BROWSER`.
+- `--cookies` y `--cookies-from-browser` son mutuamente excluyentes en `yt-dlp`; la API manda solo uno.
+- En Windows, Edge/Chrome bloquean su base de cookies mientras están abiertos (error `Could not copy Chrome cookie database`). En ese caso usa la opción B o cierra el navegador.
+- En el cliente, envía `"serverId": "local"` para usar el proveedor de red local.
+- `/api/health` muestra `cookiesFromBrowser: enabled` cuando esta opción está activa.
 
 ### Diferencias entre ejecución Local y Servidor Render
 
 | Propiedad | Red Local (`application.properties`) | Servidor Render (`render.yaml`) | Motivo |
 |---|---|---|---|
 | `ytdlp.cookies-required` | `false` | `true` | En red local, las IPs residenciales no sufren bloqueos de YouTube; en Render (datacenter), YouTube bloquea sin cookies. |
+| `ytdlp.cookies-from-browser` | opcional (`edge`, `chrome`, …) | vacío | Solo tiene sentido en el PC del usuario, donde el navegador ya tiene sesión de YouTube. |
 | `audio.server.default` | `youtube` (o `local` configurable) | `youtube` | Selección del servidor por defecto si el cliente no envía `serverId`. |
 | Cookies de usuario | Opcionales / No requeridas | Requeridas si no hay cookies estáticas en el servidor | En Render se requiere sesión válida de YouTube para evitar HTTP 403 / Bot check. |
 
